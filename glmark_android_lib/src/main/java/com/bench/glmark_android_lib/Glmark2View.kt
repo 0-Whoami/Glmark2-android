@@ -13,8 +13,6 @@ class Glmark2View @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     private val args: String = "",
-    private val width: Int = -1,
-    private val height: Int = -1,
     private val onBenchmarkComplete: (score: Int) -> Unit = {}
 ) : GLSurfaceView(context, attrs) {
 
@@ -23,29 +21,10 @@ class Glmark2View @JvmOverloads constructor(
         val targetConfig = parseTargetConfig(args)
         if (targetConfig != null) {
             setEGLConfigChooser(Glmark2ConfigChooser(targetConfig))
-        } else {
-            setEGLConfigChooser(true)
-        }
-
-        // Pixel-accurate surface size
-        if (width > 0 && height > 0) {
-            holder.setFixedSize(width, height)
         }
 
         setRenderer(Glmark2Renderer())
     }
-
-    /**
-     * Returns the actual EGL configuration chosen by the system.
-     * This is only available after the surface has been created (onSurfaceCreated).
-     */
-    fun getActualConfig(): GLVisualConfig? = Glmark2Native.getActualConfig()
-
-    /**
-     * Returns the current running scene name and FPS.
-     */
-    fun getLiveInfo(): Pair<String, Float> = 
-        Pair(Glmark2Native.getCurrentScene(), Glmark2Native.getCurrentFps())
 
     private fun parseTargetConfig(args: String): GLVisualConfig? {
         val regex = Regex("--visual-config\\s+(\\S+)")
@@ -76,7 +55,8 @@ class Glmark2View @JvmOverloads constructor(
 
         override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
             val logFile = File(context.cacheDir, "glmark2.log")
-            Glmark2Native.init(context.assets, args, logFile.absolutePath)
+            val argFile=File(context.filesDir,"glmark.arg")
+            Glmark2Native.init(context.assets, args, logFile.absolutePath,argFile.absolutePath)
             isFinished = false
         }
 
@@ -93,7 +73,8 @@ class Glmark2View @JvmOverloads constructor(
         }
     }
 
-    private class Glmark2ConfigChooser(private val targetConfig: GLVisualConfig) : EGLConfigChooser {
+    private class Glmark2ConfigChooser(private val targetConfig: GLVisualConfig) :
+        EGLConfigChooser {
         override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig? {
             val attribList = intArrayOf(
                 EGL10.EGL_RED_SIZE, targetConfig.red,

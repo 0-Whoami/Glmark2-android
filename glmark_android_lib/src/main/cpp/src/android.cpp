@@ -41,84 +41,40 @@ static BenchmarkCollection *g_benchmark_collection;
 static SceneCollection *g_scene_collection;
 static std::ostream *g_log_extra;
 
-class MainLoopAndroid : public MainLoop
-{
-public:
-    MainLoopAndroid(Canvas &canvas, const std::vector<Benchmark *> &benchmarks) :
-        MainLoop(canvas, benchmarks) {}
-
-    virtual void log_scene_info() {}
-
-    virtual void log_scene_result()
+int main_func(int argc, char *argv[]) {
+    if (!Options::parse_args(argc, argv))
+        return 1;
+    Log::init(std::filesystem::path(argv[0]).stem().string(), Options::show_debug,g_log_extra);
+    if (Options::validate &&
+        Options::size != std::pair<int,int>(800, 600))
     {
-        if (scene_setup_status_ == SceneSetupStatusSuccess) {
-            Log::info("%s FPS: %u FrameTime: %.3f ms\n",
-                      scene_->info_string().c_str(),
-                      scene_->average_fps(),
-                      1000.0 / scene_->average_fps());
-        }
-        else if (scene_setup_status_ == SceneSetupStatusUnsupported) {
-            Log::info("%s Unsupported\n",
-                      scene_->info_string().c_str());
-        }
-        else {
-            Log::info("%s Set up failed\n",
-                      scene_->info_string().c_str());
-        }
+        Log::info("Ignoring custom size %dx%d for validation. Using 800x600.\n",
+                  Options::size.first, Options::size.second);
+        Options::size = std::pair<int,int>(800, 600);
     }
-};
-
-class MainLoopDecorationAndroid : public MainLoopDecoration
-{
-public:
-    MainLoopDecorationAndroid(Canvas &canvas, const std::vector<Benchmark *> &benchmarks) :
-        MainLoopDecoration(canvas, benchmarks) {}
-
-    virtual void log_scene_info() {}
-
-    virtual void log_scene_result()
-    {
-        if (scene_setup_status_ == SceneSetupStatusSuccess) {
-            Log::info("%s FPS: %u FrameTime: %.3f ms\n",
-                      scene_->info_string().c_str(),
-                      scene_->average_fps(),
-                      1000.0 / scene_->average_fps());
-        }
-        else if (scene_setup_status_ == SceneSetupStatusUnsupported) {
-            Log::info("%s Unsupported\n",
-                      scene_->info_string().c_str());
-        }
-        else {
-            Log::info("%s Set up failed\n",
-                      scene_->info_string().c_str());
-        }
-    }
-
-};
+}
 
 /** 
  * Converts an std::vector containing arguments to argc,argv.
  */
 static void
-arg_vector_to_argv(const std::vector<std::string> &arguments, int &argc, char **&argv)
-{
+arg_vector_to_argv(const std::vector<std::string> &arguments, int &argc, char **&argv) {
     argc = arguments.size() + 1;
-    argv = new char* [argc];
+    argv = new char *[argc];
     argv[0] = strdup("glmark2");
 
     for (unsigned int i = 0; i < arguments.size(); i++)
         argv[i + 1] = strdup(arguments[i].c_str());
 }
 
-/** 
+/**
  * Populates the command line arguments from the arguments file.
- * 
+ *
  * @param argc the number of arguments
  * @param argv the argument array
  */
 static void
-get_args_from_file(const std::string &arguments_file, int &argc, char **&argv)
-{
+get_args_from_file(const std::string &arguments_file, int &argc, char **&argv) {
     std::vector<std::string> arguments;
     std::ifstream ifs(arguments_file.c_str());
 
@@ -140,8 +96,7 @@ get_args_from_file(const std::string &arguments_file, int &argc, char **&argv)
  * @param argv the argument array
  */
 static void
-get_args_from_string(const std::string &args_str, int &argc, char **&argv)
-{
+get_args_from_string(const std::string &args_str, int &argc, char **&argv) {
     std::vector<std::string> arguments;
     Util::split(args_str, ' ', arguments, Util::SplitModeQuoted);
 
@@ -155,8 +110,7 @@ get_args_from_string(const std::string &args_str, int &argc, char **&argv)
  * @param argv the argument array
  */
 static void
-release_args(int argc, char **argv)
-{
+release_args(int argc, char **argv) {
     for (int i = 0; i < argc; i++)
         free(argv[i]);
 
@@ -171,8 +125,7 @@ release_args(int argc, char **argv)
  * @param vc the C++ VisualConfig object to fill
  */
 static void
-gl_visual_config_from_jobject(JNIEnv *env, jobject jvc, GLVisualConfig &vc)
-{
+gl_visual_config_from_jobject(JNIEnv *env, jobject jvc, GLVisualConfig &vc) {
     jclass cls = env->GetObjectClass(jvc);
     jfieldID fid;
 
@@ -181,7 +134,7 @@ gl_visual_config_from_jobject(JNIEnv *env, jobject jvc, GLVisualConfig &vc)
 
     fid = env->GetFieldID(cls, "green", "I");
     vc.green = env->GetIntField(jvc, fid);
-    
+
     fid = env->GetFieldID(cls, "blue", "I");
     vc.blue = env->GetIntField(jvc, fid);
 
@@ -195,118 +148,41 @@ gl_visual_config_from_jobject(JNIEnv *env, jobject jvc, GLVisualConfig &vc)
     env->SetIntField(jvc, fid, vc.buffer);
 }
 
-static jobject
-gl_visual_config_to_jobject(JNIEnv *env, const GLVisualConfig &vc)
-{
-    jclass cls = env->FindClass("com/bench/glmark_android_lib/GLVisualConfig");
-    jmethodID constructor = env->GetMethodID(cls, "<init>", "(IIIIIII)V");
 
-    return env->NewObject(cls, constructor,
-                          vc.red, vc.green, vc.blue, vc.alpha,
-                          vc.depth, vc.stencil, vc.buffer);
-}
-
-jobject
-Java_com_bench_glmark_1android_1lib_native_getActualConfig(JNIEnv* env, jclass clazz)
-{
+void Java_com_bench_glmark_1android_1lib_Glmark2Native_init(JNIEnv *env, jclass clazz,
+                                                            jobject asset_manager,
+                                                            jstring args,
+                                                            jstring log_file,
+                                                            jstring argument_file) {
     static_cast<void>(clazz);
-
-    if (!g_canvas)
-        return NULL;
-
-    CanvasAndroid *canvas = static_cast<CanvasAndroid *>(g_canvas);
-    return gl_visual_config_to_jobject(env, canvas->visual_config());
-}
-
-/** 
- * Creates a SceneInfo Java object from a Scene.
- * 
- * @param env the JNIEnv
- */
-static jobject
-scene_info_from_scene(JNIEnv *env, Scene &scene)
-{
-    jclass cls = env->FindClass("com/bench/glmark_android_lib/SceneInfo");
-    jmethodID constructor = env->GetMethodID(cls, "<init>", "(Ljava/lang/String;)V");
-    jmethodID add_option = env->GetMethodID(cls, "addOption", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;)V");
-
-    /* Create the SceneInfo object */
-    jstring name = env->NewStringUTF(scene.name().c_str());
-    jobject scene_info = env->NewObject(cls, constructor, name);
-
-    const std::map<std::string, Scene::Option> &options = scene.options();
-
-    /* Add options to the SceneInfo object */
-    for (const auto & option : options)
-    {
-        const Scene::Option &opt = option.second;
-        jstring opt_name = env->NewStringUTF(opt.name.c_str());
-        jstring opt_description = env->NewStringUTF(opt.description.c_str());
-        jstring opt_default_value = env->NewStringUTF(opt.default_value.c_str());
-
-        /* Create and populate the acceptable values array */
-        jclass string_cls = env->FindClass("java/lang/String");
-        jobjectArray opt_acceptable_values = env->NewObjectArray(opt.acceptable_values.size(),
-                                                                 string_cls, nullptr);
-        
-        for (size_t i = 0; i < opt.acceptable_values.size(); i++) {
-            jstring opt_value = env->NewStringUTF(opt.acceptable_values[i].c_str());
-            env->SetObjectArrayElement(opt_acceptable_values, i, opt_value);
-            env->DeleteLocalRef(opt_value);
-        }
-
-        env->CallVoidMethod(scene_info, add_option,
-                            opt_name,
-                            opt_description,
-                            opt_default_value,
-                            opt_acceptable_values);
-
-        env->DeleteLocalRef(opt_name);
-        env->DeleteLocalRef(opt_description);
-        env->DeleteLocalRef(opt_default_value);
-        env->DeleteLocalRef(opt_acceptable_values);
-    }
-
-    return scene_info;
-}
-
-class DummyCanvas : public Canvas {
-public:
-    DummyCanvas() : Canvas(0, 0) {}
-};
-
-void Java_com_bench_glmark_1android_1lib_native_init(JNIEnv* env, jclass clazz,
-                                    jobject asset_manager,
-                                    jstring args,
-                                    jstring log_file)
-{
-    static_cast<void>(clazz);
-    static const std::string arguments_file("/data/glmark2/args");
     int argc = 0;
     char **argv = nullptr;
 
     /* Load arguments from argument string or arguments file and parse them */
-    if (args) {
-        if (env->GetStringUTFLength(args) > 0) {
-            const char *args_c_str = env->GetStringUTFChars(args, nullptr);
-            if (args_c_str) {
-                get_args_from_string(std::string(args_c_str), argc, argv);
-                env->ReleaseStringUTFChars(args, args_c_str);
-            }
+    if (args && env->GetStringUTFLength(args) > 0) {
+        const char *args_c_str = env->GetStringUTFChars(args, nullptr);
+        if (args_c_str) {
+            get_args_from_string(std::string(args_c_str), argc, argv);
+            env->ReleaseStringUTFChars(args, args_c_str);
         }
-    }
-    else {
-        get_args_from_file(arguments_file, argc, argv);
+    } else if (argument_file) {
+        const char *arg_file_c_str = env->GetStringUTFChars(argument_file, nullptr);
+        if (arg_file_c_str) {
+            get_args_from_file(std::string(arg_file_c_str), argc, argv);
+            env->ReleaseStringUTFChars(argument_file, arg_file_c_str);
+        }
     }
 
     Options::parse_args(argc, argv);
     release_args(argc, argv);
 
     /* Get the log file path and open the log file */
-    const char *log_file_c_str = env->GetStringUTFChars(log_file, nullptr);
-    if (log_file_c_str) {
-        g_log_extra = new std::ofstream(log_file_c_str, std::ios::binary);
-        env->ReleaseStringUTFChars(log_file, log_file_c_str);
+    if (log_file) {
+        const char *log_file_c_str = env->GetStringUTFChars(log_file, nullptr);
+        if (log_file_c_str) {
+            g_log_extra = new std::ofstream(log_file_c_str, std::ios::binary);
+            env->ReleaseStringUTFChars(log_file, log_file_c_str);
+        }
     }
 
     /* Force reuse of EGL/GL context */
@@ -329,44 +205,50 @@ void Java_com_bench_glmark_1android_1lib_native_init(JNIEnv* env, jclass clazz,
     g_benchmark_collection->populate_from_options();
 
     if (g_benchmark_collection->needs_decoration()) {
-        g_loop = new MainLoopDecorationAndroid(*g_canvas,
-                                               g_benchmark_collection->benchmarks());
-    }
-    else {
-        g_loop = new MainLoopAndroid(*g_canvas,
-                                     g_benchmark_collection->benchmarks());
+        g_loop = new MainLoopDecoration(*g_canvas,
+                                        g_benchmark_collection->benchmarks());
+    } else {
+        g_loop = new MainLoop(*g_canvas,
+                              g_benchmark_collection->benchmarks());
     }
 }
 
 void
-Java_com_bench_glmark_1android_1lib_native_resize(JNIEnv* env,
-                                      jclass clazz,
-                                      jint w,
-                                      jint h)
-{
+Java_com_bench_glmark_1android_1lib_Glmark2Native_resize(JNIEnv *env,
+                                                         jclass clazz,
+                                                         jint w,
+                                                         jint h) {
     static_cast<void>(env);
     static_cast<void>(clazz);
 
     Log::debug("Resizing to %d x %d\n", w, h);
-    g_canvas->resize(w, h);
+    if (g_canvas) g_canvas->resize(w, h);
 }
-
-void
-Java_com_bench_glmark_1android_1lib_native_done(JNIEnv* env)
-{
-    static_cast<void>(env);
-
-    delete g_loop;
-    delete g_benchmark_collection;
-    delete g_scene_collection;
-    delete g_canvas;
-    delete g_log_extra;
-}
+//
+//void
+//Java_com_bench_glmark_1android_1lib_Glmark2Native_done(JNIEnv* env, jclass clazz)
+//{
+//    static_cast<void>(env);
+//    static_cast<void>(clazz);
+//
+//    delete g_loop;
+//    g_loop = nullptr;
+//    delete g_benchmark_collection;
+//    g_benchmark_collection = nullptr;
+//    delete g_scene_collection;
+//    g_scene_collection = nullptr;
+//    delete g_canvas;
+//    g_canvas = nullptr;
+//    delete g_log_extra;
+//    g_log_extra = nullptr;
+//}
 
 jboolean
-Java_com_bench_glmark_1android_1lib_native_render(JNIEnv* env)
-{
+Java_com_bench_glmark_1android_1lib_Glmark2Native_render(JNIEnv *env, jclass clazz) {
     static_cast<void>(env);
+    static_cast<void>(clazz);
+
+    if (!g_loop) return false;
 
     if (!g_loop->step()) {
         Log::info("glmark2 Score: %u\n", g_loop->score());
@@ -377,48 +259,47 @@ Java_com_bench_glmark_1android_1lib_native_render(JNIEnv* env)
 }
 
 jint
-Java_com_bench_glmark_1android_1lib_native_getScore(JNIEnv* env)
-{
+Java_com_bench_glmark_1android_1lib_Glmark2Native_getScore(JNIEnv *env, jclass clazz) {
     static_cast<void>(env);
+    static_cast<void>(clazz);
     return g_loop ? g_loop->score() : 0;
 }
-
-jstring
-Java_com_bench_glmark_1android_1lib_native_getCurrentScene(JNIEnv* env, jclass clazz)
-{
-    static_cast<void>(clazz);
-    if (!g_loop)
-        return env->NewStringUTF("-");
-
-    struct Access : MainLoop { static Scene* get(MainLoop* l) { return static_cast<Access*>(l)->scene_; } };
-    Scene *s = Access::get(g_loop);
-
-    if (!s)
-        return env->NewStringUTF("-");
-
-    return env->NewStringUTF(s->name().c_str());
-}
-
-jfloat
-Java_com_bench_glmark_1android_1lib_native_getCurrentFps(JNIEnv* env, jclass clazz)
-{
-    static_cast<void>(clazz);
-    if (!g_loop)
-        return 0.0f;
-
-    struct Access : MainLoop { static Scene* get(MainLoop* l) { return static_cast<Access*>(l)->scene_; } };
-    Scene *s = Access::get(g_loop);
-
-    if (!s)
-        return 0.0f;
-
-    return s->average_fps();
-}
+//
+//jstring
+//Java_com_bench_glmark_1android_1lib_Glmark2Native_getCurrentScene(JNIEnv* env, jclass clazz)
+//{
+//    static_cast<void>(clazz);
+//    if (!g_loop)
+//        return env->NewStringUTF("-");
+//
+//    struct Access : MainLoop { static Scene* get(MainLoop* l) { return static_cast<Access*>(l)->scene_; } };
+//    Scene *s = Access::get(g_loop);
+//
+//    if (!s)
+//        return env->NewStringUTF("-");
+//
+//    return env->NewStringUTF(s->name().c_str());
+//}
+//
+//jfloat
+//Java_com_bench_glmark_1android_1lib_Glmark2Native_getCurrentFps(JNIEnv* env, jclass clazz)
+//{
+//    static_cast<void>(clazz);
+//    if (!g_loop)
+//        return 0.0f;
+//
+//    struct Access : MainLoop { static Scene* get(MainLoop* l) { return static_cast<Access*>(l)->scene_; } };
+//    Scene *s = Access::get(g_loop);
+//
+//    if (!s)
+//        return 0.0f;
+//
+//    return s->average_fps();
+//}
 
 jint
-Java_com_bench_glmark_1android_1lib_native_scoreConfig(JNIEnv* env, jclass clazz,
-                                           jobject jvc, jobject jtarget)
-{
+Java_com_bench_glmark_1android_1lib_Glmark2Native_scoreConfig(JNIEnv *env, jclass clazz,
+                                                              jobject jvc, jobject jtarget) {
     static_cast<void>(clazz);
 
     GLVisualConfig vc;
@@ -430,94 +311,52 @@ Java_com_bench_glmark_1android_1lib_native_scoreConfig(JNIEnv* env, jclass clazz
     return vc.match_score(target);
 }
 
-jobjectArray
-Java_com_bench_glmark_1android_1lib_native_getSceneInfo(JNIEnv* env, jclass clazz,
-                                            jobject asset_manager)
-{
-    static_cast<void>(clazz);
-
-    Util::android_set_asset_manager(AAssetManager_fromJava(env, asset_manager));
-
-    DummyCanvas canvas;
-    SceneCollection sc(canvas);
-    const std::vector<Scene*>& scenes = sc.get();
-    std::vector<jobject> si_vector;
-
-    /* Create SceneInfo instances for all the scenes */
-    for (auto scene : scenes)
-    {
-        jobject si = scene_info_from_scene(env, *scene);
-        si_vector.push_back(si);
-    }
-
-    /* Create a SceneInfo[] array */
-    jclass si_cls = env->FindClass("com/bench/glmark_android_lib/SceneInfo");
-    jobjectArray si_array = env->NewObjectArray(si_vector.size(), si_cls, nullptr);
-    
-    /* Populate the SceneInfo[] array */
-    for (size_t i = 0; i < si_vector.size(); i++)
-        env->SetObjectArrayElement(si_array, i, si_vector[i]);
-
-    return si_array;
-}
-
 static JNINativeMethod glmark2_native_methods[] = {
-    {
-        "init",
-        "(Landroid/content/res/AssetManager;Ljava/lang/String;Ljava/lang/String;)V",
-        reinterpret_cast<void*>(Java_com_bench_glmark_1android_1lib_native_init)
-    },
-    {
-        "resize",
-        "(II)V",
-        reinterpret_cast<void*>(Java_com_bench_glmark_1android_1lib_native_resize)
-    },
-    {
-        "done",
-        "()V",
-        reinterpret_cast<void*>(Java_com_bench_glmark_1android_1lib_native_done)
-    },
-    {
-        "render",
-        "()Z",
-        reinterpret_cast<void*>(Java_com_bench_glmark_1android_1lib_native_render)
-    },
-    {
-        "getScore",
-        "()I",
-        reinterpret_cast<void*>(Java_com_bench_glmark_1android_1lib_native_getScore)
-    },
-    {
-        "scoreConfig",
-        "(Lcom/bench/glmark_android_lib/GLVisualConfig;Lcom/bench/glmark_android_lib/GLVisualConfig;)I",
-        reinterpret_cast<void*>(Java_com_bench_glmark_1android_1lib_native_scoreConfig)
-    },
-    {
-        "getSceneInfo",
-        "(Landroid/content/res/AssetManager;)[Lcom/bench/glmark_android_lib/SceneInfo;",
-        reinterpret_cast<void*>(Java_com_bench_glmark_1android_1lib_native_getSceneInfo)
-    },
-    {
-        "getActualConfig",
-        "()Lcom/bench/glmark_android_lib/GLVisualConfig;",
-        reinterpret_cast<void*>(Java_com_bench_glmark_1android_1lib_native_getActualConfig)
-    },
-    {
-        "getCurrentScene",
-        "()Ljava/lang/String;",
-        reinterpret_cast<void*>(Java_com_bench_glmark_1android_1lib_native_getCurrentScene)
-    },
-    {
-        "getCurrentFps",
-        "()F",
-        reinterpret_cast<void*>(Java_com_bench_glmark_1android_1lib_native_getCurrentFps)
-    }
+        {
+                "init",
+                "(Landroid/content/res/AssetManager;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
+                reinterpret_cast<void *>(Java_com_bench_glmark_1android_1lib_Glmark2Native_init)
+        },
+        {
+                "resize",
+                "(II)V",
+                reinterpret_cast<void *>(Java_com_bench_glmark_1android_1lib_Glmark2Native_resize)
+        },
+//    {
+//        "done",
+//        "()V",
+//        reinterpret_cast<void*>(Java_com_bench_glmark_1android_1lib_Glmark2Native_done)
+//    },
+        {
+                "render",
+                "()Z",
+                reinterpret_cast<void *>(Java_com_bench_glmark_1android_1lib_Glmark2Native_render)
+        },
+        {
+                "getScore",
+                "()I",
+                reinterpret_cast<void *>(Java_com_bench_glmark_1android_1lib_Glmark2Native_getScore)
+        },
+        {
+                "scoreConfig",
+                "(Lcom/bench/glmark_android_lib/GLVisualConfig;Lcom/bench/glmark_android_lib/GLVisualConfig;)I",
+                reinterpret_cast<void *>(Java_com_bench_glmark_1android_1lib_Glmark2Native_scoreConfig)
+        },
+//    {
+//        "getCurrentScene",
+//        "()Ljava/lang/String;",
+//        reinterpret_cast<void*>(Java_com_bench_glmark_1android_1lib_Glmark2Native_getCurrentScene)
+//    },
+//    {
+//        "getCurrentFps",
+//        "()F",
+//        reinterpret_cast<void*>(Java_com_bench_glmark_1android_1lib_Glmark2Native_getCurrentFps)
+//    }
 };
 
 static int
-register_native_methods(JNIEnv* env, const char* className,
-                        JNINativeMethod* gMethods, int numMethods)
-{
+register_native_methods(JNIEnv *env, const char *className,
+                        JNINativeMethod *gMethods, int numMethods) {
     jclass clazz;
 
     clazz = env->FindClass(className);
@@ -535,9 +374,8 @@ register_native_methods(JNIEnv* env, const char* className,
 }
 
 static int
-register_natives(JNIEnv *env)
-{
-    const char* const class_path_name = "com/bench/glmark_android_lib/Glmark2Native";
+register_natives(JNIEnv *env) {
+    const char *const class_path_name = "com/bench/glmark_android_lib/Glmark2Native";
     return register_native_methods(env, class_path_name,
                                    glmark2_native_methods,
                                    sizeof(glmark2_native_methods) /
@@ -548,13 +386,12 @@ register_natives(JNIEnv *env)
  * Returns the JNI version on success, -1 on failure.
  */
 extern "C" jint
-JNI_OnLoad(JavaVM* vm, void* reserved)
-{
+JNI_OnLoad(JavaVM *vm, void *reserved) {
     static_cast<void>(reserved);
-    JNIEnv* env = nullptr;
+    JNIEnv *env = nullptr;
     jint result = -1;
 
-    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_4) != JNI_OK) {
+    if (vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_4) != JNI_OK) {
         Log::error("JNI_OnLoad: GetEnv failed\n");
         goto bail;
     }
@@ -568,6 +405,6 @@ JNI_OnLoad(JavaVM* vm, void* reserved)
     /* success -- return valid version number */
     result = JNI_VERSION_1_4;
 
-bail:
+    bail:
     return result;
 }

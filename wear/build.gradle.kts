@@ -16,8 +16,9 @@ android {
         minSdk = 30
         targetSdk = 36
         versionCode = 1
-        versionName = "1.0"
-
+        versionName = rootProject.extra.get("gitVersion") as String
+        
+        buildConfigField("String", "GIT_VERSION", "\"${versionName}\"")
     }
 
     buildTypes {
@@ -34,6 +35,7 @@ android {
     useLibrary("wear-sdk")
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
